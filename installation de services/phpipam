@@ -4,6 +4,127 @@ Sources officielles : [phpIPAM installation guide](https://phpipam.net/documents
 
 ## 1. Prérequis
 
+### 1.1 Matériel
+
+phpIPAM est une application très légère (site web + base MySQL, pas d'indexation lourde) ; la documentation officielle ne fixe pas de minimum matériel. Ordres de grandeur suffisants :
+
+| Usage | CPU | RAM | Disque |
+|---|---|---|---|
+| Petite/moyenne infrastructure (quelques centaines de subnets) | 1-2 vCPU | 1-2 Go | 10-20 Go |
+| Grand réseau (scans actifs fréquents, milliers de subnets/IPs, API sollicitée) | 2-4 vCPU | 4 Go | 20-50 Go |
+
+Le disque sert surtout à la base (historique des scans IP) et aux éventuels dumps de sauvegarde : activer la purge des vieilles données de scan dans Administration → Settings.
+
+### 1.2 Logiciels et réseau
+
+- Apache2 (ou nginx + php-fpm), MariaDB, PHP 7.2+ (PHP 8.x supporté par les versions récentes).
+- Modules PHP : `pdo_mysql, session, sockets, openssl, gmp, ldap, SimpleXML, json, gettext, filter, pcntl, cli, mbstring, curl` (vérifier avec `php -m`).
+- IP fixe + nom DNS (ex. `ipam.domain.tld`). Ports : 80/443.
+
+## 2. Installation des composants (Debian)
+
+```bash
+sudo apt update && sudo apt -y full-upgrade
+sudo apt install -y apache2 mariadb-server \
+  php php-{mysql,curl,gmp,ldap,mbstring,gettext,xml,cli} php-pear libapache2-mod-php git
+sudo a2enmod rewrite
+```
+
+## 3. Récupérer phpIPAM
+
+```bash
+sudo git clone --recursive https://github.com/phpipam/phpipam.git /var/www/phpipam
+cd /var/www/phpipam
+sudo git checkout -b 1.9 origin/1.9   # ou master pour la dernière stable
+```
+
+## 4. Configuration initiale
+
+```bash
+sudo cp config.dist.php config.php
+sudo nano config.php
+```
+
+```php
+$db['host'] = "localhost";
+$db['user'] = "phpipam";
+$db['pass'] = "MotDePasseFort!";
+$db['name'] = "phpipam";
+define('BASE', "/");     // "/phpipam/" si installé dans un sous-dossier
+```
+
+## 5. Base de données
+
+```sql
+CREATE DATABASE phpipam CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+GRANT ALL ON phpipam.* TO 'phpipam'@'localhost' IDENTIFIED BY 'MotDePasseFort!';
+FLUSH PRIVILEGES;
+```
+
+Deux options :
+- **Import manuel** (recommandé) :
+  ```bash
+  mysql -u root -p phpipam < /var/www/phpipam/db/SCHEMA.sql
+  ```
+- **Installation automatique** : ouvrir la page web, choisir *automatic installation* avec un compte MySQL pouvant créer des bases.
+
+## 6. Serveur web
+
+`/etc/apache2/sites-available/phpipam.conf` :
+
+```apache
+<VirtualHost *:80>
+    ServerName ipam.domain.tld
+    DocumentRoot /var/www/phpipam
+    <Directory /var/www/phpipam>
+        Options -Indexes
+        AllowOverride all
+        Require all granted
+    </Directory>
+</VirtualHost>
+```
+
+```bash
+sudo a2dissite 000-default.conf
+sudo a2ensite phpipam.conf
+sudo systemctl reload apache2
+sudo chown -R www-data:www-data /var/www/phpipam
+```
+
+Connexion par défaut : **Admin / ipamadmin** → changer immédiatement le mot de passe (Administration → Users).
+
+## 7. Découverte et scans (optionnels mais utiles)
+
+```bash
+sudo apt install -y fping iputils-ping traceroute snmp
+sudo crontab -e
+# découverte toutes les heures :
+# 0 * * * * /usr/bin/php /var/www/phpipam/functions/scripts/discoveryCheck.php
+# scan des statuts IP :
+# */15 * * * * /usr/bin/php /var/www/phpipam/functions/scripts/pingCheck.php
+```
+
+Activer ensuite Administration → Settings : *scan agents*, intégration DNS (PowerDNS/FreeDNS), authentification LDAP/AD.
+
+## 8. API et automatisation
+
+- API REST (`/api/`) : créer une app dans Administration → API (App ID + type d'authentification SSL/crypt ; éviter *none*).
+- Permet de réserver la prochaine IP libre d'un subnet avant de déployer une VM, utile couplé à FOG ou à votre outillage.
+
+## 9. Bonnes pratiques
+
+- Sauvegarde quotidienne :
+  ```bash
+  @daily /usr/bin/mysqldump -u phpipam -p'MotDePasseFort!' phpipam > /var/backups/phpipam_$(date +\%y\%m\%d).sql
+  @daily /usr/bin/find /var/backups/ -ctime +10 -exec rm {} \;
+  ```
+- HTTPS via certbot (`certbot --apache -d ipam.domain.tld`).
+- Mise à jour via `git pull` (notes de version 1.7 → 1.8 → 1.9 : la 1.9 change le web root public et migre vers composer).# Serveur IPAM : phpIPAM sur Debian 13 (Trixie)
+
+Sources officielles : [phpIPAM installation guide](https://phpipam.net/documents/installation/) · [GitHub phpipam](https://github.com/phpipam/phpipam) · [phpipam.net](https://phpipam.net/) (version courante : **1.9.x**)
+
+## 1. Prérequis
+
 - Apache2 (ou nginx + php-fpm), MariaDB, PHP 7.2+ (PHP 8.x supporté par les versions récentes).
 - Modules PHP : `pdo_mysql, session, sockets, openssl, gmp, ldap, SimpleXML, json, gettext, filter, pcntl, cli, mbstring, curl` (vérifier avec `php -m`).
 - IP fixe + nom DNS (ex. `ipam.domain.tld`). Ports : 80/443.
